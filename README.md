@@ -1,4 +1,4 @@
-<<<<<<< HEAD
+
 # BreatheWise – AI-Powered Air Quality & Sustainable Living Assistant
 
 **Breathe Better. Live Smarter. Build Cleaner Communities.**
