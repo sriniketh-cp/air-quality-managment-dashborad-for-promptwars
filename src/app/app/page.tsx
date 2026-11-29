@@ -108,6 +108,7 @@ export default function BreatheWiseAppPage() {
   const [loggingPresetId, setLoggingPresetId] = useState<string | null>(null);
   const [challenges, setChallenges] = useState<CommunityChallenge[]>([]);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
+  const [actionError, setActionError] = useState<string | null>(null);
 
   const aqiAbortRef = useRef<AbortController | null>(null);
   const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
@@ -130,7 +131,7 @@ export default function BreatheWiseAppPage() {
         );
         setAqi(snapshot);
       } catch (err) {
-        if ((err as Error).name === 'AbortError') return;
+        if (err instanceof Error && err.name === 'AbortError') return;
         setAqi(null);
         setAqiError(
           err instanceof ApiClientError
@@ -215,18 +216,30 @@ export default function BreatheWiseAppPage() {
 
   async function handleLogPreset(presetId: string) {
     setLoggingPresetId(presetId);
+    setActionError(null);
     try {
       const data = await logImpactPreset(presetId);
       setImpactActions(data.actions);
       setImpactSummary(data.summary);
+    } catch (err) {
+      setActionError(
+        err instanceof ApiClientError ? err.message : 'Could not log your action.'
+      );
     } finally {
       setLoggingPresetId(null);
     }
   }
 
   async function handleChallengeAction(challengeId: string, action: 'join' | 'increment') {
-    const updated = await updateChallenge(challengeId, action);
-    setChallenges(updated);
+    setActionError(null);
+    try {
+      const updated = await updateChallenge(challengeId, action);
+      setChallenges(updated);
+    } catch (err) {
+      setActionError(
+        err instanceof ApiClientError ? err.message : 'Could not update challenge.'
+      );
+    }
   }
 
   function handleTabKeyDown(e: React.KeyboardEvent, idx: number) {
@@ -343,6 +356,22 @@ export default function BreatheWiseAppPage() {
             >
               Complete Onboarding
             </Link>
+          </div>
+        )}
+
+        {actionError && (
+          <div
+            role="alert"
+            className="mb-4 flex items-center justify-between gap-3 rounded-2xl border border-red-200 bg-red-50 px-4 py-3 text-xs text-red-900"
+          >
+            <span>{actionError}</span>
+            <button
+              type="button"
+              onClick={() => setActionError(null)}
+              className="font-semibold underline"
+            >
+              Dismiss
+            </button>
           </div>
         )}
 

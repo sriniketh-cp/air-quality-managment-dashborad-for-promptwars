@@ -1,5 +1,9 @@
+import { NextRequest } from 'next/server';
 import { describe, expect, it } from 'vitest';
 import { computeIndianNaqi } from '@/lib/aqi';
+import { computeCategoryTotals } from '@/lib/impact';
+import { parseJsonObject } from '@/lib/server/http';
+import { transformOpenMeteoToSnapshot } from '@/lib/server/open-meteo';
 import {
   clampNumber,
   sanitizeAqiContext,
@@ -87,5 +91,66 @@ describe('Server Input Sanitization & Validation', () => {
       o3: null,
     });
     expect(negative.naqi).toBeNull();
+  });
+
+  it('rejects non-object JSON payloads in parseJsonObject', async () => {
+    const arrReq = new NextRequest('http://localhost/api/profile', {
+      method: 'PUT',
+      body: JSON.stringify([1, 2, 3]),
+    });
+    const arrRes = await parseJsonObject(arrReq);
+    expect(arrRes.ok).toBe(false);
+
+    const strReq = new NextRequest('http://localhost/api/profile', {
+      method: 'PUT',
+      body: '"hello"',
+    });
+    const strRes = await parseJsonObject(strReq);
+    expect(strRes.ok).toBe(false);
+  });
+
+  it('aggregates category impact totals and transforms Open-Meteo payloads', () => {
+    const totals = computeCategoryTotals([
+      {
+        id: '1',
+        category: 'commute',
+        label: 'Metro',
+        co2AvoidedKg: 1.4,
+        tripsAvoided: 1,
+        energySavedKwh: 0,
+        timestamp: '2026-11-29T08:00:00Z',
+      },
+      {
+        id: '2',
+        category: 'commute',
+        label: 'Walk',
+        co2AvoidedKg: 0.54,
+        tripsAvoided: 1,
+        energySavedKwh: 0,
+        timestamp: '2026-11-29T09:00:00Z',
+      },
+    ]);
+    expect(totals.find((t) => t.category === 'commute')?.kg).toBe(1.94);
+    expect(totals.find((t) => t.category === 'energy')?.kg).toBe(0);
+
+    const snap = transformOpenMeteoToSnapshot(
+      {
+        latitude: 12.97,
+        longitude: 77.59,
+        timezone: 'Asia/Kolkata',
+        current: { time: '2026-11-29T08:00', pm2_5: 42, us_aqi: 117 },
+        hourly: {
+          time: ['2026-11-29T07:00', '2026-11-29T08:00'],
+          pm2_5: [38, 42],
+          pm10: [65, 70],
+          us_aqi: [108, 117],
+        },
+      },
+      { lat: 12.97, lon: 77.59, label: 'Bengaluru', scale: 'US_EPA' }
+    );
+    expect(snap.scaleUsed).toBe('US_EPA');
+    expect(snap.indexValue).toBe(117);
+    expect(snap.hourly24h).toHaveLength(2);
+    expect(snap.daily7d).toHaveLength(1);
   });
 });

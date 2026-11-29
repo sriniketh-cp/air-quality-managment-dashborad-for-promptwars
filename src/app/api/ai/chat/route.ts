@@ -1,6 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { askBreatheWiseAi, GeminiUnavailableError } from '@/lib/server/gemini';
-import { attachSessionCookie, getClientRateLimitKey } from '@/lib/server/http';
+import { askBreatheWiseAi } from '@/lib/server/gemini';
+import {
+  attachSessionCookie,
+  getClientRateLimitKey,
+  handleAiRouteError,
+  parseJsonObject,
+} from '@/lib/server/http';
 import { checkRateLimit } from '@/lib/server/rate-limit';
 import { getOrCreateSessionId, getSessionProfile } from '@/lib/server/store';
 import {
@@ -26,18 +31,10 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  let body: {
-    question?: unknown;
-    aqi?: unknown;
-    profileOverride?: unknown;
-  };
-  try {
-    body = (await req.json()) as typeof body;
-  } catch {
-    return NextResponse.json({ error: 'Invalid JSON request.' }, { status: 400 });
-  }
+  const parsed = await parseJsonObject(req);
+  if (!parsed.ok) return parsed.response;
 
-  const question = sanitizeText(body.question, 500);
+  const question = sanitizeText(parsed.data.question, 500);
   if (question.length < 3) {
     return NextResponse.json(
       { error: 'Please enter a question of at least 3 characters.' },
@@ -46,26 +43,13 @@ export async function POST(req: NextRequest) {
   }
 
   const savedProfile = await getSessionProfile(sessionId);
-  const profile = savedProfile ?? sanitizePartialProfile(body.profileOverride);
-  const safeAqi = sanitizeAqiContext(body.aqi);
+  const profile = savedProfile ?? sanitizePartialProfile(parsed.data.profileOverride);
+  const safeAqi = sanitizeAqiContext(parsed.data.aqi);
 
   try {
     const answer = await askBreatheWiseAi(question, profile, safeAqi);
     return attachSessionCookie(NextResponse.json({ answer }), sessionId, isNew);
   } catch (err) {
-    if (err instanceof GeminiUnavailableError) {
-      return NextResponse.json(
-        {
-          error: err.message,
-          code: err.code,
-          setupHint: 'Set GEMINI_API_KEY in .env.local or deployment environment variables.',
-        },
-        { status: 503 }
-      );
-    }
-    return NextResponse.json(
-      { error: 'Unexpected error while generating AI response.' },
-      { status: 500 }
-    );
+    return handleAiRouteError(err, 'Unexpected error while generating AI response.');
   }
 }

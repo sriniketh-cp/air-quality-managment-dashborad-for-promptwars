@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { attachSessionCookie } from '@/lib/server/http';
+import { attachSessionCookie, parseJsonObject } from '@/lib/server/http';
 import {
   deleteSessionProfile,
   getOrCreateSessionId,
@@ -16,15 +16,10 @@ export async function GET() {
 
 export async function PUT(req: NextRequest) {
   const { sessionId, isNew } = await getOrCreateSessionId();
+  const parsed = await parseJsonObject(req);
+  if (!parsed.ok) return parsed.response;
 
-  let body: Record<string, unknown>;
-  try {
-    body = (await req.json()) as Record<string, unknown>;
-  } catch {
-    return NextResponse.json({ error: 'Invalid JSON payload.' }, { status: 400 });
-  }
-
-  const validation = validateProfilePayload(body);
+  const validation = validateProfilePayload(parsed.data);
   if (!validation.ok) {
     return NextResponse.json({ error: validation.error }, { status: 400 });
   }

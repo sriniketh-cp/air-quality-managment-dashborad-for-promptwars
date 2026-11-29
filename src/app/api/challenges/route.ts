@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { attachSessionCookie } from '@/lib/server/http';
+import { attachSessionCookie, parseJsonObject } from '@/lib/server/http';
 import {
   getChallengesForSession,
   getOrCreateSessionId,
@@ -14,25 +14,21 @@ export async function GET() {
 
 export async function POST(req: NextRequest) {
   const { sessionId, isNew } = await getOrCreateSessionId();
-  let body: { challengeId?: string; action?: 'join' | 'increment' };
-  try {
-    body = (await req.json()) as typeof body;
-  } catch {
-    return NextResponse.json({ error: 'Invalid JSON.' }, { status: 400 });
-  }
+  const parsed = await parseJsonObject(req);
+  if (!parsed.ok) return parsed.response;
 
-  if (!body.challengeId || (body.action !== 'join' && body.action !== 'increment')) {
+  const challengeId =
+    typeof parsed.data.challengeId === 'string' ? parsed.data.challengeId : '';
+  const action = parsed.data.action;
+
+  if (!challengeId || (action !== 'join' && action !== 'increment')) {
     return NextResponse.json(
       { error: 'challengeId and action ("join" or "increment") are required.' },
       { status: 400 }
     );
   }
 
-  const challenges = await updateChallengeForSession(
-    sessionId,
-    body.challengeId,
-    body.action
-  );
+  const challenges = await updateChallengeForSession(sessionId, challengeId, action);
   if (!challenges) {
     return NextResponse.json({ error: 'Challenge not found.' }, { status: 404 });
   }

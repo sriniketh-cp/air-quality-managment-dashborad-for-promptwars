@@ -10,7 +10,11 @@ import {
   Share2,
   Users,
 } from 'lucide-react';
-import { IMPACT_PRESETS, type ImpactSummary } from '@/lib/impact';
+import {
+  computeCategoryTotals,
+  IMPACT_PRESETS,
+  type ImpactSummary,
+} from '@/lib/impact';
 import type { CommunityChallenge, ImpactAction } from '@/types/breathewise';
 
 export function ImpactCommunityPanel({
@@ -30,38 +34,7 @@ export function ImpactCommunityPanel({
 }) {
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
-  const categoryTotals = [
-    {
-      label: 'Commute',
-      kg: actions
-        .filter((a) => a.category === 'commute')
-        .reduce((s, a) => s + a.co2AvoidedKg, 0),
-    },
-    {
-      label: 'Errands',
-      kg: actions
-        .filter((a) => a.category === 'errands')
-        .reduce((s, a) => s + a.co2AvoidedKg, 0),
-    },
-    {
-      label: 'Energy',
-      kg: actions
-        .filter((a) => a.category === 'energy')
-        .reduce((s, a) => s + a.co2AvoidedKg, 0),
-    },
-    {
-      label: 'Waste',
-      kg: actions
-        .filter((a) => a.category === 'waste')
-        .reduce((s, a) => s + a.co2AvoidedKg, 0),
-    },
-    {
-      label: 'Indoor',
-      kg: actions
-        .filter((a) => a.category === 'indoor')
-        .reduce((s, a) => s + a.co2AvoidedKg, 0),
-    },
-  ];
+  const categoryTotals = computeCategoryTotals(actions);
   const maxCatKg = Math.max(1, ...categoryTotals.map((c) => c.kg));
 
   async function shareChallenge(c: CommunityChallenge) {

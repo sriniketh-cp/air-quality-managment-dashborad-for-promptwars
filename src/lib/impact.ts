@@ -88,6 +88,32 @@ export interface ImpactSummary {
   disclaimer: string;
 }
 
+export interface CategoryImpactTotal {
+  category: ImpactAction['category'];
+  label: string;
+  kg: number;
+}
+
+const CATEGORY_LABELS: Array<{ category: ImpactAction['category']; label: string }> = [
+  { category: 'commute', label: 'Commute' },
+  { category: 'errands', label: 'Errands' },
+  { category: 'energy', label: 'Energy' },
+  { category: 'waste', label: 'Waste' },
+  { category: 'indoor', label: 'Indoor' },
+];
+
+export function computeCategoryTotals(actions: ImpactAction[]): CategoryImpactTotal[] {
+  const sums = new Map<ImpactAction['category'], number>();
+  for (const action of actions) {
+    sums.set(action.category, (sums.get(action.category) ?? 0) + action.co2AvoidedKg);
+  }
+  return CATEGORY_LABELS.map(({ category, label }) => ({
+    category,
+    label,
+    kg: Math.round((sums.get(category) ?? 0) * 100) / 100,
+  }));
+}
+
 export function summarizeImpact(
   actions: ImpactAction[],
   householdSize: number = 1

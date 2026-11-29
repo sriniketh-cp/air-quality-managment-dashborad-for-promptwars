@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import { IMPACT_PRESETS, summarizeImpact } from '@/lib/impact';
-import { attachSessionCookie } from '@/lib/server/http';
+import { attachSessionCookie, parseJsonObject } from '@/lib/server/http';
 import {
   addSessionImpactAction,
   getOrCreateSessionId,
@@ -26,14 +26,11 @@ export async function GET() {
 
 export async function POST(req: NextRequest) {
   const { sessionId, isNew } = await getOrCreateSessionId();
-  let body: { presetId?: string };
-  try {
-    body = (await req.json()) as { presetId?: string };
-  } catch {
-    return NextResponse.json({ error: 'Invalid JSON.' }, { status: 400 });
-  }
+  const parsed = await parseJsonObject(req);
+  if (!parsed.ok) return parsed.response;
 
-  const preset = IMPACT_PRESETS.find((p) => p.id === body.presetId);
+  const presetId = typeof parsed.data.presetId === 'string' ? parsed.data.presetId : '';
+  const preset = IMPACT_PRESETS.find((p) => p.id === presetId);
   if (!preset) {
     return NextResponse.json({ error: 'Unknown impact action preset.' }, { status: 400 });
   }

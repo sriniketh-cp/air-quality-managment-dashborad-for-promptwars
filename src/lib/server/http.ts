@@ -1,4 +1,5 @@
-import type { NextRequest, NextResponse } from 'next/server';
+import { NextResponse, type NextRequest } from 'next/server';
+import { GeminiUnavailableError } from '@/lib/server/gemini';
 import { SESSION_COOKIE_NAME } from '@/lib/server/store';
 
 export function attachSessionCookie(
@@ -16,6 +17,48 @@ export function attachSessionCookie(
     });
   }
   return res;
+}
+
+export async function parseJsonObject(
+  req: NextRequest
+): Promise<
+  { ok: true; data: Record<string, unknown> } | { ok: false; response: NextResponse }
+> {
+  try {
+    const parsed: unknown = await req.json();
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return {
+        ok: false,
+        response: NextResponse.json(
+          { error: 'Request body must be a JSON object.' },
+          { status: 400 }
+        ),
+      };
+    }
+    return { ok: true, data: parsed as Record<string, unknown> };
+  } catch {
+    return {
+      ok: false,
+      response: NextResponse.json({ error: 'Invalid JSON payload.' }, { status: 400 }),
+    };
+  }
+}
+
+export function handleAiRouteError(
+  err: unknown,
+  fallbackMessage: string
+): NextResponse {
+  if (err instanceof GeminiUnavailableError) {
+    return NextResponse.json(
+      {
+        error: err.message,
+        code: err.code,
+        setupHint: 'Set GEMINI_API_KEY in .env.local or deployment environment variables.',
+      },
+      { status: 503 }
+    );
+  }
+  return NextResponse.json({ error: fallbackMessage }, { status: 500 });
 }
 
 export function getClientRateLimitKey(

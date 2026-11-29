@@ -57,7 +57,7 @@ export function LocationSearchBox({
       setResults(list);
       setSearchedEmpty(list.length === 0);
     } catch (err) {
-      if ((err as Error).name === 'AbortError') return;
+      if (err instanceof Error && err.name === 'AbortError') return;
       setError(
         err instanceof ApiClientError
           ? err.message

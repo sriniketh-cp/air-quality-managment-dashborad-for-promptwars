@@ -34,6 +34,27 @@ const VENTILATION_CONDITIONS = new Set<VentilationCondition>([
 
 const BUDGET_TIERS = new Set<BudgetTier>(['zero_low', 'moderate', 'flexible']);
 
+function parseEnum<T extends string>(
+  val: unknown,
+  allowed: Set<T>,
+  fallback: T
+): T {
+  if (typeof val === 'string' && allowed.has(val as T)) {
+    return val as T;
+  }
+  return fallback;
+}
+
+function parseOptionalEnum<T extends string>(
+  val: unknown,
+  allowed: Set<T>
+): T | undefined {
+  if (typeof val === 'string' && allowed.has(val as T)) {
+    return val as T;
+  }
+  return undefined;
+}
+
 export function sanitizeText(val: unknown, maxLen: number): string {
   if (typeof val !== 'string') return '';
   return val
@@ -52,6 +73,14 @@ export function clampNumber(
   const n = Number(val);
   if (!Number.isFinite(n)) return fallback;
   return Math.max(min, Math.min(max, n));
+}
+
+function sanitizeLifestyleList(val: unknown): string[] {
+  if (!Array.isArray(val)) return [];
+  return val
+    .map((item) => sanitizeText(item, 40))
+    .filter(Boolean)
+    .slice(0, 8);
 }
 
 export function validateProfilePayload(
@@ -88,34 +117,15 @@ export function validateProfilePayload(
   const monthlyBudgetInr = Math.round(
     clampNumber(body.monthlyBudgetInr, 0, 500_000, 0)
   );
-
-  const aqiScalePreference: AqiScale =
-    body.aqiScalePreference === 'US_EPA' ? 'US_EPA' : 'IN_NAQI';
-  const commuteMode: CommuteMode = COMMUTE_MODES.has(body.commuteMode as CommuteMode)
-    ? (body.commuteMode as CommuteMode)
-    : 'public_transit';
-  const cookingFuel: CookingFuel = COOKING_FUELS.has(body.cookingFuel as CookingFuel)
-    ? (body.cookingFuel as CookingFuel)
-    : 'lpg';
-  const ventilationCondition: VentilationCondition = VENTILATION_CONDITIONS.has(
-    body.ventilationCondition as VentilationCondition
-  )
-    ? (body.ventilationCondition as VentilationCondition)
-    : 'cross_ventilation';
-  const budgetTier: BudgetTier = BUDGET_TIERS.has(body.budgetTier as BudgetTier)
-    ? (body.budgetTier as BudgetTier)
-    : monthlyBudgetInr <= 500
+  const defaultBudgetTier: BudgetTier =
+    monthlyBudgetInr <= 500
       ? 'zero_low'
       : monthlyBudgetInr <= 4000
         ? 'moderate'
         : 'flexible';
 
-  const lifestylePreferences = Array.isArray(body.lifestylePreferences)
-    ? body.lifestylePreferences
-        .map((item) => sanitizeText(item, 40))
-        .filter(Boolean)
-        .slice(0, 8)
-    : [];
+  const aqiScalePreference: AqiScale =
+    body.aqiScalePreference === 'US_EPA' ? 'US_EPA' : 'IN_NAQI';
 
   return {
     ok: true,
@@ -129,14 +139,18 @@ export function validateProfilePayload(
       householdSize,
       hasChildren: Boolean(body.hasChildren),
       hasElderly: Boolean(body.hasElderly),
-      commuteMode,
+      commuteMode: parseEnum(body.commuteMode, COMMUTE_MODES, 'public_transit'),
       outdoorMinutesPerDay,
-      cookingFuel,
-      ventilationCondition,
+      cookingFuel: parseEnum(body.cookingFuel, COOKING_FUELS, 'lpg'),
+      ventilationCondition: parseEnum(
+        body.ventilationCondition,
+        VENTILATION_CONDITIONS,
+        'cross_ventilation'
+      ),
       hasAirPurifier: Boolean(body.hasAirPurifier),
       monthlyBudgetInr,
-      budgetTier,
-      lifestylePreferences,
+      budgetTier: parseEnum(body.budgetTier, BUDGET_TIERS, defaultBudgetTier),
+      lifestylePreferences: sanitizeLifestyleList(body.lifestylePreferences),
       onboardingCompleted: true,
       updatedAt: new Date().toISOString(),
     },
@@ -146,7 +160,7 @@ export function validateProfilePayload(
 export function sanitizePartialProfile(
   raw: unknown
 ): Partial<HouseholdProfile> | null {
-  if (!raw || typeof raw !== 'object') return null;
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
   const obj = raw as Record<string, unknown>;
   const city = sanitizeText(obj.city, 80);
   if (!city) return null;
@@ -158,31 +172,19 @@ export function sanitizePartialProfile(
     householdSize: Math.round(clampNumber(obj.householdSize, 1, 20, 2)),
     hasChildren: Boolean(obj.hasChildren),
     hasElderly: Boolean(obj.hasElderly),
-    commuteMode: COMMUTE_MODES.has(obj.commuteMode as CommuteMode)
-      ? (obj.commuteMode as CommuteMode)
-      : undefined,
+    commuteMode: parseOptionalEnum(obj.commuteMode, COMMUTE_MODES),
     outdoorMinutesPerDay: Math.round(
       clampNumber(obj.outdoorMinutesPerDay, 0, 720, 45)
     ),
-    cookingFuel: COOKING_FUELS.has(obj.cookingFuel as CookingFuel)
-      ? (obj.cookingFuel as CookingFuel)
-      : undefined,
-    ventilationCondition: VENTILATION_CONDITIONS.has(
-      obj.ventilationCondition as VentilationCondition
-    )
-      ? (obj.ventilationCondition as VentilationCondition)
-      : undefined,
+    cookingFuel: parseOptionalEnum(obj.cookingFuel, COOKING_FUELS),
+    ventilationCondition: parseOptionalEnum(
+      obj.ventilationCondition,
+      VENTILATION_CONDITIONS
+    ),
     hasAirPurifier: Boolean(obj.hasAirPurifier),
     monthlyBudgetInr: Math.round(clampNumber(obj.monthlyBudgetInr, 0, 500_000, 0)),
-    budgetTier: BUDGET_TIERS.has(obj.budgetTier as BudgetTier)
-      ? (obj.budgetTier as BudgetTier)
-      : 'zero_low',
-    lifestylePreferences: Array.isArray(obj.lifestylePreferences)
-      ? obj.lifestylePreferences
-          .map((item) => sanitizeText(item, 40))
-          .filter(Boolean)
-          .slice(0, 8)
-      : [],
+    budgetTier: parseEnum(obj.budgetTier, BUDGET_TIERS, 'zero_low'),
+    lifestylePreferences: sanitizeLifestyleList(obj.lifestylePreferences),
   };
 }
 
@@ -194,7 +196,7 @@ function safeMetric(val: unknown): number | null {
 }
 
 export function sanitizeAqiContext(raw: unknown): Partial<AqiSnapshot> | null {
-  if (!raw || typeof raw !== 'object') return null;
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
   const obj = raw as Record<string, unknown>;
   const pollutantsRaw =
     obj.pollutants && typeof obj.pollutants === 'object'
