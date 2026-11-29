@@ -1,4 +1,3 @@
-<<<<<<< HEAD
 # BreatheWise – AI-Powered Air Quality & Sustainable Living Assistant
 
 **Breathe Better. Live Smarter. Build Cleaner Communities.**
@@ -149,7 +148,3 @@ GEMINI_API_KEY=your_key npm start
 ## Disclaimer
 
 BreatheWise provides informational environmental and household guidance only. It does not provide medical diagnoses or guarantee protection against air pollution. Always consult a qualified healthcare professional for severe or persistent respiratory symptoms.
-=======
-# air-quality-managment-dashborad-for-promptwars
-This is a resposiotory to hold the air quality managment dashborad for promptwars hackathon
->>>>>>> d7cba674823434feedf005fed1bc6e135d23f8e9
