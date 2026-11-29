@@ -5,7 +5,9 @@ import {
   getAqiCategory,
 } from '@/lib/aqi';
 import { getCached, setCached } from '@/lib/server/cache';
+import { attachSessionCookie, fetchWithTimeout } from '@/lib/server/http';
 import { getOrCreateSessionId, getSessionProfile } from '@/lib/server/store';
+import { sanitizeText } from '@/lib/server/validation';
 import type { AqiScale, AqiSnapshot, PollutantReadings } from '@/types/breathewise';
 
 interface OpenMeteoAirQualityResponse {
@@ -31,14 +33,15 @@ interface OpenMeteoAirQualityResponse {
 }
 
 function roundOrNull(val: number | null | undefined): number | null {
-  if (val === null || val === undefined || Number.isNaN(val)) return null;
+  if (val === null || val === undefined || !Number.isFinite(val)) return null;
   return Math.round(val * 10) / 10;
 }
 
 export async function GET(req: NextRequest) {
   const latStr = req.nextUrl.searchParams.get('lat');
   const lonStr = req.nextUrl.searchParams.get('lon');
-  const label = (req.nextUrl.searchParams.get('label') ?? 'Selected Location').slice(0, 120);
+  const label =
+    sanitizeText(req.nextUrl.searchParams.get('label'), 120) || 'Selected Location';
   const scaleParam = req.nextUrl.searchParams.get('scale');
   const scale: AqiScale = scaleParam === 'US_EPA' ? 'US_EPA' : 'IN_NAQI';
 
@@ -48,8 +51,8 @@ export async function GET(req: NextRequest) {
   if (
     !latStr ||
     !lonStr ||
-    Number.isNaN(lat) ||
-    Number.isNaN(lon) ||
+    !Number.isFinite(lat) ||
+    !Number.isFinite(lon) ||
     lat < -90 ||
     lat > 90 ||
     lon < -180 ||
@@ -61,7 +64,7 @@ export async function GET(req: NextRequest) {
     );
   }
 
-  const { sessionId } = await getOrCreateSessionId();
+  const { sessionId, isNew } = await getOrCreateSessionId();
   const profile = await getSessionProfile(sessionId);
 
   const cacheKey = `aqi:${lat.toFixed(3)}:${lon.toFixed(3)}`;
@@ -81,7 +84,7 @@ export async function GET(req: NextRequest) {
       url.searchParams.set('forecast_days', '1');
       url.searchParams.set('timezone', 'auto');
 
-      const res = await fetch(url.toString(), { cache: 'no-store' });
+      const res = await fetchWithTimeout(url.toString(), { cache: 'no-store' }, 10_000);
       if (!res.ok) {
         return NextResponse.json(
           {
@@ -92,7 +95,18 @@ export async function GET(req: NextRequest) {
         );
       }
 
-      upstream = (await res.json()) as OpenMeteoAirQualityResponse;
+      const parsed = (await res.json()) as OpenMeteoAirQualityResponse;
+      if (!parsed || typeof parsed !== 'object' || (!parsed.current && !parsed.hourly)) {
+        return NextResponse.json(
+          {
+            error:
+              'Received an unexpected response from the live air quality service. You can retry or load clearly labeled sample demo data.',
+          },
+          { status: 502 }
+        );
+      }
+
+      upstream = parsed;
       setCached(cacheKey, upstream, 10 * 60 * 1000);
     } catch {
       return NextResponse.json(
@@ -119,10 +133,10 @@ export async function GET(req: NextRequest) {
   const usAqi = roundOrNull(current?.us_aqi);
   const indexValue = scale === 'IN_NAQI' ? naqi : usAqi !== null ? Math.round(usAqi) : null;
 
-  const times = upstream.hourly?.time ?? [];
-  const pm25Series = upstream.hourly?.pm2_5 ?? [];
-  const pm10Series = upstream.hourly?.pm10 ?? [];
-  const usAqiSeries = upstream.hourly?.us_aqi ?? [];
+  const times = Array.isArray(upstream.hourly?.time) ? upstream.hourly.time : [];
+  const pm25Series = Array.isArray(upstream.hourly?.pm2_5) ? upstream.hourly.pm2_5 : [];
+  const pm10Series = Array.isArray(upstream.hourly?.pm10) ? upstream.hourly.pm10 : [];
+  const usAqiSeries = Array.isArray(upstream.hourly?.us_aqi) ? upstream.hourly.us_aqi : [];
 
   const currentIsoHour = (current?.time ?? new Date().toISOString()).slice(0, 13);
   let endIdx = times.findIndex((t) => t.startsWith(currentIsoHour));
@@ -151,7 +165,6 @@ export async function GET(req: NextRequest) {
     };
   });
 
-  // Group past 7 days
   const dailyMap = new Map<
     string,
     { pm25Sum: number; pm25Count: number; maxIn: number | null; maxUs: number | null }
@@ -168,7 +181,7 @@ export async function GET(req: NextRequest) {
     const p25 = pm25Series[i];
     const p10 = pm10Series[i];
     const uAqi = usAqiSeries[i];
-    if (p25 !== null && p25 !== undefined) {
+    if (p25 !== null && p25 !== undefined && Number.isFinite(p25)) {
       entry.pm25Sum += p25;
       entry.pm25Count += 1;
     }
@@ -183,7 +196,7 @@ export async function GET(req: NextRequest) {
     if (hourIn !== null) {
       entry.maxIn = entry.maxIn === null ? hourIn : Math.max(entry.maxIn, hourIn);
     }
-    if (uAqi !== null && uAqi !== undefined) {
+    if (uAqi !== null && uAqi !== undefined && Number.isFinite(uAqi)) {
       entry.maxUs = entry.maxUs === null ? Math.round(uAqi) : Math.max(entry.maxUs, Math.round(uAqi));
     }
     dailyMap.set(date, entry);
@@ -218,5 +231,5 @@ export async function GET(req: NextRequest) {
     outdoorSuitability: evaluateOutdoorSuitability(indexValue, scale, profile ?? undefined),
   };
 
-  return NextResponse.json(snapshot);
+  return attachSessionCookie(NextResponse.json(snapshot), sessionId, isNew);
 }

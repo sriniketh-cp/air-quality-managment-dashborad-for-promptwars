@@ -3,36 +3,34 @@ import {
   GeminiUnavailableError,
   generateDailyRoutineWithGemini,
 } from '@/lib/server/gemini';
+import { attachSessionCookie, getClientRateLimitKey } from '@/lib/server/http';
 import { checkRateLimit } from '@/lib/server/rate-limit';
 import {
   getOrCreateSessionId,
   getSessionProfile,
   getSessionRoutine,
   saveSessionRoutine,
-  SESSION_COOKIE_NAME,
 } from '@/lib/server/store';
-import type { AqiSnapshot, HouseholdProfile } from '@/types/breathewise';
+import {
+  sanitizeAqiContext,
+  sanitizePartialProfile,
+  sanitizeText,
+} from '@/lib/server/validation';
 
 export async function GET() {
   const { sessionId, isNew } = await getOrCreateSessionId();
   const routine = await getSessionRoutine(sessionId);
-  const res = NextResponse.json({ routine });
-  if (isNew) {
-    res.cookies.set(SESSION_COOKIE_NAME, sessionId, {
-      httpOnly: true,
-      sameSite: 'lax',
-      secure: process.env.NODE_ENV === 'production',
-      path: '/',
-      maxAge: 60 * 60 * 24 * 30,
-    });
-  }
-  return res;
+  return attachSessionCookie(NextResponse.json({ routine }), sessionId, isNew);
 }
 
 export async function POST(req: NextRequest) {
   const { sessionId, isNew } = await getOrCreateSessionId();
 
-  const rate = checkRateLimit(`ai-routine:${sessionId}`, 6, 60_000);
+  const rate = checkRateLimit(
+    getClientRateLimitKey(req, 'ai-routine', sessionId),
+    6,
+    60_000
+  );
   if (!rate.allowed) {
     return NextResponse.json(
       {
@@ -43,8 +41,8 @@ export async function POST(req: NextRequest) {
   }
 
   let body: {
-    aqi?: Partial<AqiSnapshot> | null;
-    profileOverride?: Partial<HouseholdProfile> | null;
+    aqi?: unknown;
+    profileOverride?: unknown;
   } = {};
   try {
     body = (await req.json()) as typeof body;
@@ -53,22 +51,13 @@ export async function POST(req: NextRequest) {
   }
 
   const savedProfile = await getSessionProfile(sessionId);
-  const profile = savedProfile ?? body.profileOverride ?? null;
+  const profile = savedProfile ?? sanitizePartialProfile(body.profileOverride);
+  const safeAqi = sanitizeAqiContext(body.aqi);
 
   try {
-    const routine = await generateDailyRoutineWithGemini(profile, body.aqi ?? null);
+    const routine = await generateDailyRoutineWithGemini(profile, safeAqi);
     await saveSessionRoutine(sessionId, routine);
-    const res = NextResponse.json({ routine });
-    if (isNew) {
-      res.cookies.set(SESSION_COOKIE_NAME, sessionId, {
-        httpOnly: true,
-        sameSite: 'lax',
-        secure: process.env.NODE_ENV === 'production',
-        path: '/',
-        maxAge: 60 * 60 * 24 * 30,
-      });
-    }
-    return res;
+    return attachSessionCookie(NextResponse.json({ routine }), sessionId, isNew);
   } catch (err) {
     if (err instanceof GeminiUnavailableError) {
       return NextResponse.json(
@@ -94,19 +83,20 @@ export async function PATCH(req: NextRequest) {
     return NextResponse.json({ error: 'No routine found to update.' }, { status: 404 });
   }
 
-  let body: { itemId?: string; completed?: boolean };
+  let body: { itemId?: unknown; completed?: unknown };
   try {
     body = (await req.json()) as typeof body;
   } catch {
     return NextResponse.json({ error: 'Invalid JSON.' }, { status: 400 });
   }
 
-  if (!body.itemId) {
+  const itemId = sanitizeText(body.itemId, 80);
+  if (!itemId) {
     return NextResponse.json({ error: 'itemId is required.' }, { status: 400 });
   }
 
   routine.items = routine.items.map((item) =>
-    item.id === body.itemId ? { ...item, completed: Boolean(body.completed) } : item
+    item.id === itemId ? { ...item, completed: Boolean(body.completed) } : item
   );
   await saveSessionRoutine(sessionId, routine);
   return NextResponse.json({ routine });

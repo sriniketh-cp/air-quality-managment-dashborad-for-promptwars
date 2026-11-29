@@ -9,6 +9,11 @@ import {
   RefreshCw,
   Square,
 } from 'lucide-react';
+import {
+  ApiClientError,
+  generateRoutine,
+  toggleRoutineItem,
+} from '@/lib/api-client';
 import type { AqiSnapshot, DailyRoutinePlan, HouseholdProfile } from '@/types/breathewise';
 
 export function DailyRoutinePanel({
@@ -30,22 +35,14 @@ export function DailyRoutinePanel({
     setLoading(true);
     setError(null);
     try {
-      const res = await fetch('/api/ai/routine', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ aqi, profileOverride: profile }),
-      });
-      const data = (await res.json()) as {
-        routine?: DailyRoutinePlan;
-        error?: string;
-      };
-      if (!res.ok || !data.routine) {
-        setError(data.error ?? 'Could not generate daily routine.');
-      } else {
-        onRoutineChange(data.routine);
-      }
-    } catch {
-      setError('Network error while generating your daily routine.');
+      const plan = await generateRoutine(aqi, profile);
+      onRoutineChange(plan);
+    } catch (err) {
+      setError(
+        err instanceof ApiClientError
+          ? err.message
+          : 'Network error while generating your daily routine.'
+      );
     } finally {
       setLoading(false);
     }
@@ -62,11 +59,7 @@ export function DailyRoutinePanel({
     onRoutineChange(optimistic);
 
     try {
-      await fetch('/api/ai/routine', {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ itemId, completed }),
-      });
+      await toggleRoutineItem(itemId, completed);
     } catch {
       // Keep optimistic UI state
     }

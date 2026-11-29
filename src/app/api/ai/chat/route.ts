@@ -1,17 +1,22 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { askBreatheWiseAi, GeminiUnavailableError } from '@/lib/server/gemini';
+import { attachSessionCookie, getClientRateLimitKey } from '@/lib/server/http';
 import { checkRateLimit } from '@/lib/server/rate-limit';
+import { getOrCreateSessionId, getSessionProfile } from '@/lib/server/store';
 import {
-  getOrCreateSessionId,
-  getSessionProfile,
-  SESSION_COOKIE_NAME,
-} from '@/lib/server/store';
-import type { AqiSnapshot, HouseholdProfile } from '@/types/breathewise';
+  sanitizeAqiContext,
+  sanitizePartialProfile,
+  sanitizeText,
+} from '@/lib/server/validation';
 
 export async function POST(req: NextRequest) {
   const { sessionId, isNew } = await getOrCreateSessionId();
 
-  const rate = checkRateLimit(`ai-chat:${sessionId}`, 10, 60_000);
+  const rate = checkRateLimit(
+    getClientRateLimitKey(req, 'ai-chat', sessionId),
+    10,
+    60_000
+  );
   if (!rate.allowed) {
     return NextResponse.json(
       {
@@ -23,8 +28,8 @@ export async function POST(req: NextRequest) {
 
   let body: {
     question?: unknown;
-    aqi?: Partial<AqiSnapshot> | null;
-    profileOverride?: Partial<HouseholdProfile> | null;
+    aqi?: unknown;
+    profileOverride?: unknown;
   };
   try {
     body = (await req.json()) as typeof body;
@@ -32,11 +37,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: 'Invalid JSON request.' }, { status: 400 });
   }
 
-  const question =
-    typeof body.question === 'string'
-      ? body.question.replace(/[<>]/g, '').trim().slice(0, 500)
-      : '';
-
+  const question = sanitizeText(body.question, 500);
   if (question.length < 3) {
     return NextResponse.json(
       { error: 'Please enter a question of at least 3 characters.' },
@@ -45,21 +46,12 @@ export async function POST(req: NextRequest) {
   }
 
   const savedProfile = await getSessionProfile(sessionId);
-  const profile = savedProfile ?? body.profileOverride ?? null;
+  const profile = savedProfile ?? sanitizePartialProfile(body.profileOverride);
+  const safeAqi = sanitizeAqiContext(body.aqi);
 
   try {
-    const answer = await askBreatheWiseAi(question, profile, body.aqi ?? null);
-    const res = NextResponse.json({ answer });
-    if (isNew) {
-      res.cookies.set(SESSION_COOKIE_NAME, sessionId, {
-        httpOnly: true,
-        sameSite: 'lax',
-        secure: process.env.NODE_ENV === 'production',
-        path: '/',
-        maxAge: 60 * 60 * 24 * 30,
-      });
-    }
-    return res;
+    const answer = await askBreatheWiseAi(question, profile, safeAqi);
+    return attachSessionCookie(NextResponse.json({ answer }), sessionId, isNew);
   } catch (err) {
     if (err instanceof GeminiUnavailableError) {
       return NextResponse.json(

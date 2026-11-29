@@ -88,10 +88,9 @@ async function callGeminiJson<T>(
       });
 
       if (!res.ok) {
-        const errBody = await res.text().catch(() => '');
         const shouldRetryNextModel = res.status === 404 || res.status === 503 || res.status === 429;
         lastError = new GeminiUnavailableError(
-          `Gemini API (${model}) returned status ${res.status}. ${errBody.slice(0, 160)}`,
+          `Gemini AI service returned status ${res.status}. Please try again shortly.`,
           'UPSTREAM_ERROR'
         );
         if (shouldRetryNextModel) {
@@ -207,11 +206,24 @@ STRICT RULES:
   "medicalDisclaimer": "1-sentence reminder that this is informational guidance, not medical advice, and to consult a healthcare professional for severe symptoms."
 }`;
 
-  const userPrompt = `CONTEXT:\n${summarizeContext(profile, aqi)}\n\nUSER QUESTION:\n${question}`;
+  const normalizedQuestion = question.replace(/\s+/g, ' ').trim();
+  const userPrompt = `CONTEXT:\n${summarizeContext(profile, aqi)}\n\nUSER QUESTION:\n${normalizedQuestion}`;
 
   const { data, cached, modelUsed } = await callGeminiJson<
     Omit<AiStructuredAnswer, 'modelUsed' | 'cached'>
   >(systemInstruction, userPrompt, 'ai-chat');
+
+  if (
+    !data ||
+    typeof data.situationAssessment !== 'string' ||
+    !data.situationAssessment.trim() ||
+    !Array.isArray(data.recommendedActions)
+  ) {
+    throw new GeminiUnavailableError(
+      'Gemini returned an unexpected response structure. Please try asking again.',
+      'INVALID_RESPONSE'
+    );
+  }
 
   return {
     situationAssessment: data.situationAssessment || 'Assessment unavailable.',
@@ -259,7 +271,14 @@ STRICT RULES:
     items: Array<Omit<RoutineItem, 'completed'>>;
   }>(systemInstruction, userPrompt, 'ai-routine');
 
-  const items: RoutineItem[] = (Array.isArray(data.items) ? data.items : []).map((item, idx) => ({
+  if (!data || !Array.isArray(data.items) || data.items.length === 0) {
+    throw new GeminiUnavailableError(
+      'Gemini returned an incomplete daily routine. Please try generating again.',
+      'INVALID_RESPONSE'
+    );
+  }
+
+  const items: RoutineItem[] = data.items.map((item, idx) => ({
     id: item.id || `routine-${idx + 1}`,
     timeSlot: item.timeSlot || 'Today',
     category: item.category || 'Morning',

@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import {
@@ -9,16 +9,16 @@ import {
   CheckCircle2,
   Loader2,
   MapPin,
-  Search,
   ShieldCheck,
 } from 'lucide-react';
 import { BreatheWiseLogo } from '@/components/BreatheWiseLogo';
+import { LocationSearchBox } from '@/components/LocationSearchBox';
+import { ApiClientError, fetchProfile, saveProfile } from '@/lib/api-client';
 import type {
   AqiScale,
   CommuteMode,
   CookingFuel,
   GeoLocationResult,
-  HouseholdProfile,
   VentilationCondition,
 } from '@/types/breathewise';
 
@@ -49,9 +49,6 @@ const LIFESTYLE_OPTIONS = [
 export default function OnboardingPage() {
   const router = useRouter();
   const [step, setStep] = useState<1 | 2 | 3>(1);
-  const [searchQuery, setSearchQuery] = useState('');
-  const [searchResults, setSearchResults] = useState<GeoLocationResult[]>([]);
-  const [searching, setSearching] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -76,51 +73,28 @@ export default function OnboardingPage() {
   const [lifestylePreferences, setLifestylePreferences] = useState<string[]>([]);
 
   useEffect(() => {
-    fetch('/api/profile')
-      .then((r) => r.json())
-      .then((data: { profile?: HouseholdProfile | null }) => {
-        if (data.profile) {
-          const p = data.profile;
-          setCity(p.city);
-          setLocality(p.locality);
-          setCountry(p.country);
-          setLatitude(p.latitude);
-          setLongitude(p.longitude);
-          setAqiScalePreference(p.aqiScalePreference);
-          setHouseholdSize(p.householdSize);
-          setHasChildren(p.hasChildren);
-          setHasElderly(p.hasElderly);
-          setCommuteMode(p.commuteMode);
-          setOutdoorMinutesPerDay(p.outdoorMinutesPerDay);
-          setCookingFuel(p.cookingFuel);
-          setVentilationCondition(p.ventilationCondition);
-          setHasAirPurifier(p.hasAirPurifier);
-          setMonthlyBudgetInr(p.monthlyBudgetInr);
-          setLifestylePreferences(p.lifestylePreferences);
-        }
+    fetchProfile()
+      .then((p) => {
+        if (!p) return;
+        setCity(p.city);
+        setLocality(p.locality);
+        setCountry(p.country);
+        setLatitude(p.latitude);
+        setLongitude(p.longitude);
+        setAqiScalePreference(p.aqiScalePreference);
+        setHouseholdSize(p.householdSize);
+        setHasChildren(p.hasChildren);
+        setHasElderly(p.hasElderly);
+        setCommuteMode(p.commuteMode);
+        setOutdoorMinutesPerDay(p.outdoorMinutesPerDay);
+        setCookingFuel(p.cookingFuel);
+        setVentilationCondition(p.ventilationCondition);
+        setHasAirPurifier(p.hasAirPurifier);
+        setMonthlyBudgetInr(p.monthlyBudgetInr);
+        setLifestylePreferences(p.lifestylePreferences);
       })
       .catch(() => {});
   }, []);
-
-  async function handleCitySearch() {
-    if (searchQuery.trim().length < 2) return;
-    setSearching(true);
-    setError(null);
-    try {
-      const res = await fetch(`/api/geocode?q=${encodeURIComponent(searchQuery.trim())}`);
-      const data = (await res.json()) as { results?: GeoLocationResult[]; error?: string };
-      if (!res.ok) {
-        setError(data.error ?? 'Could not search locations.');
-        setSearchResults([]);
-      } else {
-        setSearchResults(data.results ?? []);
-      }
-    } catch {
-      setError('Location search failed. You can pick a quick city below.');
-    } finally {
-      setSearching(false);
-    }
-  }
 
   function selectGeoResult(r: GeoLocationResult) {
     setCity(r.name);
@@ -128,8 +102,6 @@ export default function OnboardingPage() {
     setLatitude(r.latitude);
     setLongitude(r.longitude);
     setAqiScalePreference(r.country.toLowerCase() === 'india' ? 'IN_NAQI' : 'US_EPA');
-    setSearchResults([]);
-    setSearchQuery('');
   }
 
   function toggleLifestyle(option: string) {
@@ -142,43 +114,42 @@ export default function OnboardingPage() {
     setSaving(true);
     setError(null);
     try {
-      const res = await fetch('/api/profile', {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          city,
-          locality,
-          country,
-          latitude,
-          longitude,
-          aqiScalePreference,
-          householdSize,
-          hasChildren,
-          hasElderly,
-          commuteMode,
-          outdoorMinutesPerDay,
-          cookingFuel,
-          ventilationCondition,
-          hasAirPurifier,
-          monthlyBudgetInr,
-          lifestylePreferences,
-        }),
+      await saveProfile({
+        city,
+        locality,
+        country,
+        latitude,
+        longitude,
+        aqiScalePreference,
+        householdSize,
+        hasChildren,
+        hasElderly,
+        commuteMode,
+        outdoorMinutesPerDay,
+        cookingFuel,
+        ventilationCondition,
+        hasAirPurifier,
+        monthlyBudgetInr,
+        lifestylePreferences,
       });
-      const data = (await res.json()) as { error?: string };
-      if (!res.ok) {
-        setError(data.error ?? 'Could not save profile.');
-        setSaving(false);
-        return;
-      }
       router.push('/app');
-    } catch {
-      setError('Network error while saving profile.');
+    } catch (err) {
+      setError(
+        err instanceof ApiClientError ? err.message : 'Network error while saving profile.'
+      );
       setSaving(false);
     }
   }
 
   return (
     <div className="min-h-screen bg-[#f5fbf8] flex flex-col">
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-50 focus:rounded-xl focus:bg-emerald-800 focus:px-4 focus:py-2 focus:text-sm focus:font-semibold focus:text-white"
+      >
+        Skip to main content
+      </a>
+
       <header className="border-b border-emerald-100 bg-white">
         <div className="mx-auto flex max-w-4xl items-center justify-between px-4 py-3.5 sm:px-6">
           <BreatheWiseLogo />
@@ -191,7 +162,7 @@ export default function OnboardingPage() {
         </div>
       </header>
 
-      <main className="mx-auto w-full max-w-3xl flex-1 px-4 py-8 sm:px-6">
+      <main id="main-content" className="mx-auto w-full max-w-3xl flex-1 px-4 py-8 sm:px-6">
         <div className="rounded-3xl border border-emerald-100 bg-white p-6 sm:p-8 shadow-sm">
           {/* Progress */}
           <div className="flex items-center justify-between gap-4 border-b border-slate-100 pb-5">
@@ -205,7 +176,14 @@ export default function OnboardingPage() {
                 {step === 3 && 'Home ventilation, cooking & budget'}
               </h1>
             </div>
-            <div className="flex gap-1.5" aria-label={`Onboarding progress: step ${step} of 3`}>
+            <div
+              className="flex gap-1.5"
+              role="progressbar"
+              aria-valuenow={step}
+              aria-valuemin={1}
+              aria-valuemax={3}
+              aria-label={`Onboarding step ${step} of 3`}
+            >
               {[1, 2, 3].map((n) => (
                 <span
                   key={n}
@@ -237,66 +215,15 @@ export default function OnboardingPage() {
           {/* Step 1: Location */}
           {step === 1 && (
             <div className="mt-6 space-y-5">
-              <div>
-                <label htmlFor="city-search" className="block text-sm font-semibold text-slate-800">
-                  Search your city (India or International)
-                </label>
-                <div className="mt-1.5 flex gap-2">
-                  <input
-                    id="city-search"
-                    type="text"
-                    value={searchQuery}
-                    onChange={(e) => setSearchQuery(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter') {
-                        e.preventDefault();
-                        handleCitySearch();
-                      }
-                    }}
-                    placeholder="e.g., Gurugram, Pune, Patna, London..."
-                    className="flex-1 rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm text-slate-900 focus:border-teal-600"
-                  />
-                  <button
-                    type="button"
-                    onClick={handleCitySearch}
-                    disabled={searching}
-                    className="inline-flex items-center gap-1.5 rounded-xl bg-teal-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-teal-800 disabled:opacity-60"
-                  >
-                    {searching ? (
-                      <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-                    ) : (
-                      <Search className="h-4 w-4" aria-hidden="true" />
-                    )}
-                    Search
-                  </button>
-                </div>
-
-                {searchResults.length > 0 && (
-                  <ul
-                    aria-label="City search results"
-                    className="mt-2 divide-y divide-slate-100 rounded-xl border border-emerald-200 bg-emerald-50/40"
-                  >
-                    {searchResults.map((r) => (
-                      <li key={r.id}>
-                        <button
-                          type="button"
-                          onClick={() => selectGeoResult(r)}
-                          className="flex w-full items-center justify-between px-4 py-2.5 text-left text-sm hover:bg-emerald-100/60"
-                        >
-                          <span className="font-medium text-slate-900">
-                            {r.name}
-                            {r.admin1 ? `, ${r.admin1}` : ''} — {r.country}
-                          </span>
-                          <span className="text-xs text-teal-700 font-semibold">Select</span>
-                        </button>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </div>
+              <LocationSearchBox
+                inputId="city-search"
+                label="Search your city (India or International)"
+                placeholder="e.g., Gurugram, Pune, Patna, London..."
+                onSelect={selectGeoResult}
+              />
 
               <div>
-                <p className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+                <p className="text-xs font-semibold uppercase tracking-wider text-slate-600">
                   Quick Select
                 </p>
                 <div className="mt-2 flex flex-wrap gap-2">

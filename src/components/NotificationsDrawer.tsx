@@ -1,5 +1,6 @@
 'use client';
 
+import { useEffect, useRef } from 'react';
 import { AlertTriangle, Bell, Info, X } from 'lucide-react';
 import type {
   AqiSnapshot,
@@ -81,33 +82,54 @@ export function NotificationsDrawer({
   onClose: () => void;
   notifications: SmartNotification[];
 }) {
+  const closeBtnRef = useRef<HTMLButtonElement | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    closeBtnRef.current?.focus();
+
+    function handleKeyDown(e: KeyboardEvent) {
+      if (e.key === 'Escape') {
+        onClose();
+      }
+    }
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [open, onClose]);
+
   if (!open) return null;
 
   return (
     <div
       role="dialog"
       aria-modal="true"
-      aria-label="Smart Notifications and Alerts"
+      aria-labelledby="notifications-dialog-title"
       className="fixed inset-0 z-50 flex justify-end bg-slate-900/30 backdrop-blur-xs"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
     >
       <div className="h-full w-full max-w-md bg-white shadow-2xl border-l border-emerald-100 flex flex-col">
         <div className="flex items-center justify-between border-b border-slate-100 px-5 py-4">
           <div className="flex items-center gap-2">
             <Bell className="h-5 w-5 text-teal-700" aria-hidden="true" />
-            <h2 className="text-base font-bold text-slate-900">Smart Alerts &amp; Reminders</h2>
+            <h2 id="notifications-dialog-title" className="text-base font-bold text-slate-900">
+              Smart Alerts &amp; Reminders
+            </h2>
           </div>
           <button
+            ref={closeBtnRef}
             type="button"
             onClick={onClose}
             aria-label="Close notifications"
-            className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100"
+            className="rounded-lg p-1.5 text-slate-600 hover:bg-slate-100"
           >
             <X className="h-5 w-5" aria-hidden="true" />
           </button>
         </div>
 
         <div className="flex-1 overflow-y-auto p-5 space-y-3">
-          <p className="rounded-xl bg-slate-50 p-3 text-xs text-slate-600 border border-slate-200">
+          <p className="rounded-xl bg-slate-50 p-3 text-xs text-slate-700 border border-slate-200">
             Alerts are generated from your currently loaded air-quality observation and session
             goals (no silent background tracking).
           </p>
@@ -137,7 +159,7 @@ export function NotificationsDrawer({
                   <span>{n.title}</span>
                 </div>
                 <p className="leading-relaxed">{n.message}</p>
-                <p className="text-[11px] opacity-75">
+                <p className="text-[11px] opacity-85">
                   {n.basis} • {new Date(n.timestamp).toLocaleString()}
                 </p>
               </div>

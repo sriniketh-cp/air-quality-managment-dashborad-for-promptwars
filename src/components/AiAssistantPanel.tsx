@@ -10,6 +10,7 @@ import {
   ShieldAlert,
   Sparkles,
 } from 'lucide-react';
+import { ApiClientError, askAiAssistant } from '@/lib/api-client';
 import type { AiStructuredAnswer, AqiSnapshot, HouseholdProfile } from '@/types/breathewise';
 
 interface ChatExchange {
@@ -51,39 +52,18 @@ export function AiAssistantPanel({
     setExchanges((prev) => [...prev, { id, question: trimmed }]);
 
     try {
-      const res = await fetch('/api/ai/chat', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          question: trimmed,
-          aqi,
-          profileOverride: profile,
-        }),
-      });
-      const data = (await res.json()) as {
-        answer?: AiStructuredAnswer;
-        error?: string;
-      };
-
-      if (!res.ok || !data.answer) {
-        setExchanges((prev) =>
-          prev.map((item) =>
-            item.id === id
-              ? { ...item, error: data.error ?? 'BreatheWise AI is currently unavailable.' }
-              : item
-          )
-        );
-      } else {
-        setExchanges((prev) =>
-          prev.map((item) => (item.id === id ? { ...item, answer: data.answer } : item))
-        );
-      }
-    } catch {
+      const answer = await askAiAssistant(trimmed, aqi, profile);
+      setExchanges((prev) =>
+        prev.map((item) => (item.id === id ? { ...item, answer } : item))
+      );
+    } catch (err) {
+      const message =
+        err instanceof ApiClientError
+          ? err.message
+          : 'Network error contacting BreatheWise AI.';
       setExchanges((prev) =>
         prev.map((item) =>
-          item.id === id
-            ? { ...item, error: 'Network error contacting BreatheWise AI.' }
-            : item
+          item.id === id ? { ...item, error: message } : item
         )
       );
     } finally {
@@ -118,7 +98,7 @@ export function AiAssistantPanel({
 
         {/* Suggested Prompts */}
         <div className="mt-5">
-          <p className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+          <p className="text-xs font-semibold uppercase tracking-wider text-slate-600">
             Common Family Questions
           </p>
           <div className="mt-2 flex flex-wrap gap-2">

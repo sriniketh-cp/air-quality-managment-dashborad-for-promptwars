@@ -11,6 +11,18 @@ export function checkRateLimit(
 ): { allowed: boolean; retryAfterSeconds: number } {
   const now = Date.now();
   const windowStart = now - windowMs;
+
+  if (buckets.size > 1000) {
+    for (const [k, b] of buckets.entries()) {
+      const active = b.timestamps.filter((t) => t > windowStart);
+      if (active.length === 0) {
+        buckets.delete(k);
+      } else {
+        b.timestamps = active;
+      }
+    }
+  }
+
   const bucket = buckets.get(key) ?? { timestamps: [] };
   bucket.timestamps = bucket.timestamps.filter((t) => t > windowStart);
 

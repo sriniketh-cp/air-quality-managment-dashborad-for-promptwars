@@ -1,25 +1,15 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { attachSessionCookie } from '@/lib/server/http';
 import {
   getChallengesForSession,
   getOrCreateSessionId,
-  SESSION_COOKIE_NAME,
   updateChallengeForSession,
 } from '@/lib/server/store';
 
 export async function GET() {
   const { sessionId, isNew } = await getOrCreateSessionId();
   const challenges = await getChallengesForSession(sessionId);
-  const res = NextResponse.json({ challenges });
-  if (isNew) {
-    res.cookies.set(SESSION_COOKIE_NAME, sessionId, {
-      httpOnly: true,
-      sameSite: 'lax',
-      secure: process.env.NODE_ENV === 'production',
-      path: '/',
-      maxAge: 60 * 60 * 24 * 30,
-    });
-  }
-  return res;
+  return attachSessionCookie(NextResponse.json({ challenges }), sessionId, isNew);
 }
 
 export async function POST(req: NextRequest) {
@@ -47,15 +37,5 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: 'Challenge not found.' }, { status: 404 });
   }
 
-  const res = NextResponse.json({ challenges });
-  if (isNew) {
-    res.cookies.set(SESSION_COOKIE_NAME, sessionId, {
-      httpOnly: true,
-      sameSite: 'lax',
-      secure: process.env.NODE_ENV === 'production',
-      path: '/',
-      maxAge: 60 * 60 * 24 * 30,
-    });
-  }
-  return res;
+  return attachSessionCookie(NextResponse.json({ challenges }), sessionId, isNew);
 }

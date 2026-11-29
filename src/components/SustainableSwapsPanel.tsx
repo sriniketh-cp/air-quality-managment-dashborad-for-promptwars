@@ -89,7 +89,7 @@ export function SustainableSwapsPanel({
                     <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
                     {alt.estimatedCo2Avoided}
                   </p>
-                  <p className="mt-0.5 text-[11px] text-slate-500">{alt.emissionFactorNote}</p>
+                  <p className="mt-0.5 text-[11px] text-slate-600">{alt.emissionFactorNote}</p>
                 </div>
 
                 {presetId && (

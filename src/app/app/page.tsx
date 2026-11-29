@@ -1,6 +1,7 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import {
   Activity,
@@ -12,17 +13,22 @@ import {
   Settings2,
   Users,
 } from 'lucide-react';
-import { AiAssistantPanel } from '@/components/AiAssistantPanel';
 import { AqiDashboard } from '@/components/AqiDashboard';
 import { BreatheWiseLogo } from '@/components/BreatheWiseLogo';
-import { DailyRoutinePanel } from '@/components/DailyRoutinePanel';
-import { ImpactCommunityPanel } from '@/components/ImpactCommunityPanel';
-import { IndoorHacksPanel } from '@/components/IndoorHacksPanel';
 import {
   buildSmartNotifications,
   NotificationsDrawer,
 } from '@/components/NotificationsDrawer';
-import { SustainableSwapsPanel } from '@/components/SustainableSwapsPanel';
+import {
+  ApiClientError,
+  fetchAqiSnapshot,
+  fetchChallenges,
+  fetchImpact,
+  fetchProfile,
+  fetchRoutine,
+  logImpactPreset,
+  updateChallenge,
+} from '@/lib/api-client';
 import { createDemoAqiSnapshot } from '@/lib/aqi';
 import type { ImpactSummary } from '@/lib/impact';
 import type {
@@ -33,6 +39,35 @@ import type {
   HouseholdProfile,
   ImpactAction,
 } from '@/types/breathewise';
+
+const TabSkeleton = () => (
+  <div
+    aria-busy="true"
+    aria-label="Loading section"
+    className="h-64 animate-pulse rounded-2xl bg-emerald-100/50"
+  />
+);
+
+const AiAssistantPanel = dynamic(
+  () => import('@/components/AiAssistantPanel').then((m) => m.AiAssistantPanel),
+  { loading: TabSkeleton }
+);
+const DailyRoutinePanel = dynamic(
+  () => import('@/components/DailyRoutinePanel').then((m) => m.DailyRoutinePanel),
+  { loading: TabSkeleton }
+);
+const IndoorHacksPanel = dynamic(
+  () => import('@/components/IndoorHacksPanel').then((m) => m.IndoorHacksPanel),
+  { loading: TabSkeleton }
+);
+const SustainableSwapsPanel = dynamic(
+  () => import('@/components/SustainableSwapsPanel').then((m) => m.SustainableSwapsPanel),
+  { loading: TabSkeleton }
+);
+const ImpactCommunityPanel = dynamic(
+  () => import('@/components/ImpactCommunityPanel').then((m) => m.ImpactCommunityPanel),
+  { loading: TabSkeleton }
+);
 
 type TabId = 'aqi' | 'ai' | 'routine' | 'indoor' | 'swaps' | 'impact';
 
@@ -74,28 +109,34 @@ export default function BreatheWiseAppPage() {
   const [challenges, setChallenges] = useState<CommunityChallenge[]>([]);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
 
-  const fetchAqi = useCallback(
+  const aqiAbortRef = useRef<AbortController | null>(null);
+  const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
+
+  const loadAqi = useCallback(
     async (lat: number, lon: number, label: string, selectedScale: AqiScale) => {
+      aqiAbortRef.current?.abort();
+      const controller = new AbortController();
+      aqiAbortRef.current = controller;
+
       setAqiLoading(true);
       setAqiError(null);
       try {
-        const params = new URLSearchParams({
-          lat: String(lat),
-          lon: String(lon),
+        const snapshot = await fetchAqiSnapshot(
+          lat,
+          lon,
           label,
-          scale: selectedScale,
-        });
-        const res = await fetch(`/api/aqi?${params.toString()}`);
-        const data = (await res.json()) as AqiSnapshot & { error?: string };
-        if (!res.ok) {
-          setAqi(null);
-          setAqiError(data.error ?? 'Could not fetch live air quality data.');
-        } else {
-          setAqi(data);
-        }
-      } catch {
+          selectedScale,
+          controller.signal
+        );
+        setAqi(snapshot);
+      } catch (err) {
+        if ((err as Error).name === 'AbortError') return;
         setAqi(null);
-        setAqiError('Network error while connecting to Open-Meteo Air Quality API.');
+        setAqiError(
+          err instanceof ApiClientError
+            ? err.message
+            : 'Network error while connecting to Open-Meteo Air Quality API.'
+        );
       } finally {
         setAqiLoading(false);
       }
@@ -104,6 +145,8 @@ export default function BreatheWiseAppPage() {
   );
 
   useEffect(() => {
+    let cancelled = false;
+
     async function init() {
       let initialLat = 28.6139;
       let initialLon = 77.209;
@@ -111,65 +154,58 @@ export default function BreatheWiseAppPage() {
       let initialScale: AqiScale = 'IN_NAQI';
 
       try {
-        const [profRes, routRes, impRes, chalRes] = await Promise.all([
-          fetch('/api/profile'),
-          fetch('/api/ai/routine'),
-          fetch('/api/impact'),
-          fetch('/api/challenges'),
+        const [prof, rout, imp, chal] = await Promise.all([
+          fetchProfile().catch(() => null),
+          fetchRoutine().catch(() => null),
+          fetchImpact().catch(() => null),
+          fetchChallenges().catch(() => []),
         ]);
 
-        if (profRes.ok) {
-          const profData = (await profRes.json()) as { profile: HouseholdProfile | null };
-          if (profData.profile) {
-            setProfile(profData.profile);
-            initialLat = profData.profile.latitude;
-            initialLon = profData.profile.longitude;
-            initialLabel = `${
-              profData.profile.locality ? profData.profile.locality + ', ' : ''
-            }${profData.profile.city}, ${profData.profile.country}`;
-            initialScale = profData.profile.aqiScalePreference;
-            setLocation({ lat: initialLat, lon: initialLon, label: initialLabel });
-            setScale(initialScale);
-          }
+        if (cancelled) return;
+
+        if (prof) {
+          setProfile(prof);
+          initialLat = prof.latitude;
+          initialLon = prof.longitude;
+          initialLabel = `${prof.locality ? prof.locality + ', ' : ''}${prof.city}, ${prof.country}`;
+          initialScale = prof.aqiScalePreference;
+          setLocation({ lat: initialLat, lon: initialLon, label: initialLabel });
+          setScale(initialScale);
         }
-        if (routRes.ok) {
-          const routData = (await routRes.json()) as { routine: DailyRoutinePlan | null };
-          if (routData.routine) setRoutine(routData.routine);
+        if (rout) setRoutine(rout);
+        if (imp) {
+          setImpactActions(imp.actions ?? []);
+          if (imp.summary) setImpactSummary(imp.summary);
         }
-        if (impRes.ok) {
-          const impData = (await impRes.json()) as {
-            actions: ImpactAction[];
-            summary: ImpactSummary;
-          };
-          setImpactActions(impData.actions ?? []);
-          if (impData.summary) setImpactSummary(impData.summary);
-        }
-        if (chalRes.ok) {
-          const chalData = (await chalRes.json()) as { challenges: CommunityChallenge[] };
-          setChallenges(chalData.challenges ?? []);
-        }
+        setChallenges(chal ?? []);
       } catch {
         // Proceed to fetch AQI with defaults
       }
 
-      fetchAqi(initialLat, initialLon, initialLabel, initialScale);
+      if (!cancelled) {
+        loadAqi(initialLat, initialLon, initialLabel, initialScale);
+      }
     }
 
     init();
-  }, [fetchAqi]);
+    return () => {
+      cancelled = true;
+      aqiAbortRef.current?.abort();
+    };
+  }, [loadAqi]);
 
   function handleScaleChange(newScale: AqiScale) {
     setScale(newScale);
     if (aqi?.isDemo) {
       setAqi(createDemoAqiSnapshot(newScale, profile ?? undefined));
     } else {
-      fetchAqi(location.lat, location.lon, location.label, newScale);
+      loadAqi(location.lat, location.lon, location.label, newScale);
     }
   }
 
   function handleSelectLocation(lat: number, lon: number, label: string) {
     setLocation({ lat, lon, label });
-    fetchAqi(lat, lon, label, scale);
+    loadAqi(lat, lon, label, scale);
   }
 
   function handleLoadDemo() {
@@ -180,33 +216,30 @@ export default function BreatheWiseAppPage() {
   async function handleLogPreset(presetId: string) {
     setLoggingPresetId(presetId);
     try {
-      const res = await fetch('/api/impact', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ presetId }),
-      });
-      if (res.ok) {
-        const data = (await res.json()) as {
-          actions: ImpactAction[];
-          summary: ImpactSummary;
-        };
-        setImpactActions(data.actions);
-        setImpactSummary(data.summary);
-      }
+      const data = await logImpactPreset(presetId);
+      setImpactActions(data.actions);
+      setImpactSummary(data.summary);
     } finally {
       setLoggingPresetId(null);
     }
   }
 
   async function handleChallengeAction(challengeId: string, action: 'join' | 'increment') {
-    const res = await fetch('/api/challenges', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ challengeId, action }),
-    });
-    if (res.ok) {
-      const data = (await res.json()) as { challenges: CommunityChallenge[] };
-      setChallenges(data.challenges);
+    const updated = await updateChallenge(challengeId, action);
+    setChallenges(updated);
+  }
+
+  function handleTabKeyDown(e: React.KeyboardEvent, idx: number) {
+    if (e.key === 'ArrowRight') {
+      e.preventDefault();
+      const next = (idx + 1) % TABS.length;
+      setActiveTab(TABS[next].id);
+      tabRefs.current[next]?.focus();
+    } else if (e.key === 'ArrowLeft') {
+      e.preventDefault();
+      const prev = (idx - 1 + TABS.length) % TABS.length;
+      setActiveTab(TABS[prev].id);
+      tabRefs.current[prev]?.focus();
     }
   }
 
@@ -214,6 +247,13 @@ export default function BreatheWiseAppPage() {
 
   return (
     <div className="min-h-screen flex flex-col bg-[#f5fbf8]">
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-50 focus:rounded-xl focus:bg-emerald-800 focus:px-4 focus:py-2 focus:text-sm focus:font-semibold focus:text-white"
+      >
+        Skip to main content
+      </a>
+
       {/* Top Bar */}
       <header className="sticky top-0 z-30 border-b border-emerald-100 bg-white/95 backdrop-blur-md">
         <div className="mx-auto flex max-w-6xl items-center justify-between gap-3 px-4 py-3 sm:px-6">
@@ -250,19 +290,28 @@ export default function BreatheWiseAppPage() {
 
         {/* Navigation Tabs */}
         <div className="border-t border-emerald-100/80 bg-[#f9fdfb]">
-          <nav
+          <div
+            role="tablist"
             aria-label="BreatheWise sections"
             className="mx-auto flex max-w-6xl gap-1 overflow-x-auto px-4 py-2 sm:px-6"
           >
-            {TABS.map((tab) => {
+            {TABS.map((tab, idx) => {
               const Icon = tab.icon;
               const active = activeTab === tab.id;
               return (
                 <button
                   key={tab.id}
+                  ref={(el) => {
+                    tabRefs.current[idx] = el;
+                  }}
+                  id={`tab-${tab.id}`}
+                  role="tab"
                   type="button"
+                  aria-selected={active}
+                  aria-controls={`panel-${tab.id}`}
+                  tabIndex={active ? 0 : -1}
                   onClick={() => setActiveTab(tab.id)}
-                  aria-current={active ? 'page' : undefined}
+                  onKeyDown={(e) => handleTabKeyDown(e, idx)}
                   className={`inline-flex shrink-0 items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs sm:text-sm font-semibold transition-colors ${
                     active
                       ? 'bg-emerald-700 text-white shadow-xs'
@@ -274,11 +323,14 @@ export default function BreatheWiseAppPage() {
                 </button>
               );
             })}
-          </nav>
+          </div>
         </div>
       </header>
 
-      <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-6 sm:px-6 sm:py-8">
+      <main
+        id="main-content"
+        className="mx-auto w-full max-w-6xl flex-1 px-4 py-6 sm:px-6 sm:py-8"
+      >
         {!profile && (
           <div className="mb-6 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-teal-200 bg-teal-50/70 px-4 py-3 text-xs text-teal-950">
             <span>
@@ -294,50 +346,56 @@ export default function BreatheWiseAppPage() {
           </div>
         )}
 
-        {activeTab === 'aqi' && (
-          <AqiDashboard
-            aqi={aqi}
-            loading={aqiLoading}
-            error={aqiError}
-            scale={scale}
-            onScaleChange={handleScaleChange}
-            onSelectLocation={handleSelectLocation}
-            onRetry={() => fetchAqi(location.lat, location.lon, location.label, scale)}
-            onLoadDemo={handleLoadDemo}
-          />
-        )}
+        <div
+          id={`panel-${activeTab}`}
+          role="tabpanel"
+          aria-labelledby={`tab-${activeTab}`}
+        >
+          {activeTab === 'aqi' && (
+            <AqiDashboard
+              aqi={aqi}
+              loading={aqiLoading}
+              error={aqiError}
+              scale={scale}
+              onScaleChange={handleScaleChange}
+              onSelectLocation={handleSelectLocation}
+              onRetry={() => loadAqi(location.lat, location.lon, location.label, scale)}
+              onLoadDemo={handleLoadDemo}
+            />
+          )}
 
-        {activeTab === 'ai' && <AiAssistantPanel profile={profile} aqi={aqi} />}
+          {activeTab === 'ai' && <AiAssistantPanel profile={profile} aqi={aqi} />}
 
-        {activeTab === 'routine' && (
-          <DailyRoutinePanel
-            profile={profile}
-            aqi={aqi}
-            routine={routine}
-            onRoutineChange={setRoutine}
-          />
-        )}
+          {activeTab === 'routine' && (
+            <DailyRoutinePanel
+              profile={profile}
+              aqi={aqi}
+              routine={routine}
+              onRoutineChange={setRoutine}
+            />
+          )}
 
-        {activeTab === 'indoor' && <IndoorHacksPanel />}
+          {activeTab === 'indoor' && <IndoorHacksPanel />}
 
-        {activeTab === 'swaps' && (
-          <SustainableSwapsPanel
-            profile={profile}
-            onLogPreset={handleLogPreset}
-            loggingPresetId={loggingPresetId}
-          />
-        )}
+          {activeTab === 'swaps' && (
+            <SustainableSwapsPanel
+              profile={profile}
+              onLogPreset={handleLogPreset}
+              loggingPresetId={loggingPresetId}
+            />
+          )}
 
-        {activeTab === 'impact' && (
-          <ImpactCommunityPanel
-            actions={impactActions}
-            summary={impactSummary}
-            challenges={challenges}
-            onLogPreset={handleLogPreset}
-            loggingPresetId={loggingPresetId}
-            onChallengeAction={handleChallengeAction}
-          />
-        )}
+          {activeTab === 'impact' && (
+            <ImpactCommunityPanel
+              actions={impactActions}
+              summary={impactSummary}
+              challenges={challenges}
+              onLogPreset={handleLogPreset}
+              loggingPresetId={loggingPresetId}
+              onChallengeAction={handleChallengeAction}
+            />
+          )}
+        </div>
       </main>
 
       <NotificationsDrawer
